@@ -1,0 +1,12 @@
+services:
+  sglang-capacity-advisor:
+    build: .
+    container_name: sglang-capacity-advisor
+    restart: unless-stopped
+    ports:
+      - "8088:8088"
+    volumes:
+      - ./config:/app/config:ro
+    # If Prometheus runs on the Docker host, replace localhost in
+    # config/config.yaml with host.docker.internal and configure host-gateway
+    # on Linux if needed.

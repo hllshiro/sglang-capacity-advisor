@@ -1,0 +1,103 @@
+server:
+  host: "0.0.0.0"
+  port: 8088
+  analysis_interval_seconds: 300
+  history_retention: 500
+
+prometheus:
+  url: "http://localhost:9090"
+  timeout_seconds: 15
+  # Change this to the exact labels on your SGLang scrape target.
+  # Example: '{job="sglang", instance="10.0.0.10:30000"}'
+  sglang_selector: '{job="sglang"}'
+  # DCGM labels differ between installations. Scope this to the two GPUs
+  # belonging to this host; do not aggregate unrelated hosts.
+  # Example: '{instance="10.0.0.10:9400"}'
+  dcgm_selector: ''
+
+deployment:
+  topology: "tp"
+  instances: 1
+  gpus: 2
+  gpu_model: "NVIDIA RTX 5000 Ada Generation"
+  # TP=2 is one model replica spanning two GPUs.
+  tensor_parallel_size: 2
+
+schedule:
+  timezone: "Asia/Shanghai"
+  working_days: [0, 1, 2, 3, 4]  # Monday=0 ... Sunday=6
+  start: "09:00"
+  end: "18:00"
+  holidays: []                  # YYYY-MM-DD; add company holidays here
+
+baseline:
+  weeks: 6
+  query_step: "5m"
+  match_window_minutes: 30
+  min_samples: 10
+  min_distinct_days: 3
+  # If no business SLO is configured, learn a provisional threshold from
+  # historical same-weekday/same-time P90 * multiplier. This is NOT an SLA.
+  learned_slo_multiplier: 1.30
+
+thresholds:
+  queue:
+    watch: 1
+    high: 3
+    critical: 10
+  gpu_util_percent:
+    watch: 70
+    high: 85
+    critical: 95
+  kv_cache_fraction:
+    watch: 0.70
+    high: 0.85
+    critical: 0.95
+  # No fixed TTFT/TPOT SLO is assumed. They are learned from baseline.
+  sustained_minutes: 10
+  emergency_queue: 20
+
+weights:
+  queue: 0.25
+  ttft: 0.20
+  tpot: 0.15
+  gpu: 0.15
+  kv: 0.10
+  throughput: 0.10
+  running: 0.05
+
+capacity:
+  # Keep null until a controlled load test establishes safe sustained
+  # throughput while satisfying the provisional/approved latency targets.
+  safe_generation_tokens_per_second_per_tp2_replica: null
+  scale_out_unit: "one complete TP=2 model replica (2 GPUs)"
+  max_recommended_additional_replicas: 3
+
+metrics:
+  queue: 'max(sglang:num_queue_reqs{job="sglang"})'
+  running: 'max(sglang:num_running_reqs{job="sglang"})'
+  kv_usage: 'max(sglang:token_usage{job="sglang"})'
+  generation_throughput: 'max(sglang:gen_throughput{job="sglang"})'
+  ttft_p95: |
+    max by (model_name) (
+      histogram_quantile(
+        0.95,
+        sum by (model_name, is_streaming, le) (
+          rate(sglang:time_to_first_token_seconds_bucket{job="sglang"}[5m])
+        )
+      )
+    )
+  tpot_p95: |
+    max by (model_name) (
+      histogram_quantile(
+        0.95,
+        sum by (model_name, is_streaming, le) (
+          rate(sglang:request_time_per_output_token_seconds_bucket{job="sglang"}[5m])
+        )
+      )
+    )
+  # DCGM Exporter metric names are standard, but label selectors vary.
+  gpu_util_avg: 'avg(DCGM_FI_DEV_GPU_UTIL)'
+  gpu_util_max: 'max(DCGM_FI_DEV_GPU_UTIL)'
+  gpu_mem_used_bytes_max: 'max(DCGM_FI_DEV_FB_USED)'
+  gpu_mem_total_bytes_max: 'max(DCGM_FI_DEV_FB_TOTAL)'
