@@ -113,16 +113,18 @@ def analyze(current: dict[str, float | None], histories: dict[str, list[tuple[fl
         "running": None,
     }
 
+    queue = current.get("queue")
+
     # Running concurrency is contextual, not intrinsically bad. It receives
     # points only when the queue is non-zero.
-    if current.get("queue", 0) > 0 and current.get("running") is not None:
+    if queue is not None and queue > 0 and current.get("running") is not None:
         component_scores["running"] = min(100.0, current["running"] * 5.0)
 
     # Throughput saturation signal: queue exists, but current throughput is
     # below 80% of same-slot historical median.
     btp = baseline.get("generation_throughput", {}).get("p50")
     gt = current.get("generation_throughput")
-    if current.get("queue", 0) > 0 and btp and btp > 0 and gt is not None:
+    if queue is not None and queue > 0 and btp and btp > 0 and gt is not None:
         component_scores["throughput"] = metric_score(
             max(0.0, 1.0 - gt / btp), 0.0, 0.2, 0.5
         )
@@ -134,14 +136,13 @@ def analyze(current: dict[str, float | None], histories: dict[str, list[tuple[fl
              if available else None)
 
     reasons = []
-    queue = current.get("queue")
     if queue is not None and queue >= th["queue"]["high"]:
         reasons.append(f"等待队列为 {queue:.0f}，达到高压阈值")
     if queue is not None and queue >= th["emergency_queue"]:
         reasons.append("等待队列达到紧急阈值")
-    if learned_ttft and current.get("ttft_p95", 0) > learned_ttft:
+    if learned_ttft and current.get("ttft_p95") is not None and current["ttft_p95"] > learned_ttft:
         reasons.append("TTFT P95 超过历史同期学习阈值")
-    if learned_tpot and current.get("tpot_p95", 0) > learned_tpot:
+    if learned_tpot and current.get("tpot_p95") is not None and current["tpot_p95"] > learned_tpot:
         reasons.append("TPOT P95 超过历史同期学习阈值")
     if current.get("gpu_util_max") is not None and current["gpu_util_max"] >= th["gpu_util_percent"]["high"]:
         reasons.append("至少一张 GPU 的 SM 利用率达到高压阈值")
@@ -160,8 +161,10 @@ def analyze(current: dict[str, float | None], histories: dict[str, list[tuple[fl
     elif score is None:
         status = "INSUFFICIENT_DATA"
     elif queue is not None and queue >= th["emergency_queue"] and (
-        (learned_ttft and current.get("ttft_p95", 0) > 2 * learned_ttft)
-        or current.get("gpu_util_max", 0) >= th["gpu_util_percent"]["critical"]
+        (learned_ttft and current.get("ttft_p95") is not None
+         and current["ttft_p95"] > 2 * learned_ttft)
+        or (current.get("gpu_util_max") is not None
+            and current["gpu_util_max"] >= th["gpu_util_percent"]["critical"])
     ):
         status = "EMERGENCY"
     elif score >= 75:

@@ -39,16 +39,25 @@ def instant_metrics() -> dict:
     return out
 
 def history_metrics(now: datetime) -> dict:
-    tz = ZoneInfo(cfg["schedule"]["timezone"])
-    end = now.timestamp()
-    start = (now - timedelta(weeks=int(cfg["baseline"]["weeks"]))).timestamp()
+    # Only the same-weekday window around the current time is used by the
+    # analyzer. Query each weekly slot separately so a single query never
+    # exceeds the Prometheus limit on points per time series.
+    weeks = int(cfg["baseline"]["weeks"])
+    half_window = timedelta(minutes=int(cfg["baseline"]["match_window_minutes"]))
     step = cfg["baseline"]["query_step"]
+    now_ts = now.timestamp()
     result = {}
     for key, expr in cfg["metrics"].items():
         if key.startswith("gpu_"):
             continue
         query = selector_query(expr, cfg["prometheus"].get("sglang_selector", '{job="sglang"}'))
-        result[key] = prom.range_points(prom.query_range(query, start, end, step))
+        points = []
+        for week_offset in range(weeks):
+            slot = now - timedelta(weeks=week_offset)
+            start = (slot - half_window).timestamp()
+            end = min((slot + half_window).timestamp(), now_ts)
+            points.extend(prom.range_points(prom.query_range(query, start, end, step)))
+        result[key] = points
     # GPU history is deliberately excluded from learned baseline by default:
     # device label/card replacement can make long-range comparisons misleading.
     return result
@@ -139,7 +148,7 @@ async def lifespan(app: FastAPI):
     except asyncio.CancelledError:
         pass
 
-app = FastAPI(title="SGLang Capacity Advisor", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="SGLang Capacity Advisor", version="0.1.1", lifespan=lifespan)
 
 @app.get("/health")
 def health():
