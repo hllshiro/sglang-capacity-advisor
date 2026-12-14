@@ -32,6 +32,11 @@ python -m sglang.launch_server \
 5. 将公司节假日填入 `schedule.holidays`。
 6. 在完成压测前，保持 `safe_generation_tokens_per_second_per_tp2_replica: null`。
 
+历史基线与持续时间相关配置的位置：
+
+- `thresholds.sustained_minutes` 已迁移到 `decision.sustained_minutes`（默认 10 分钟），供历史高压时段判定与状态机的持续过载判断共用；
+- `baseline` 段新增四个排除开关 `exclude_current_day`、`exclude_holidays`、`exclude_overloaded_periods`、`exclude_anomalous_periods`（默认全部开启），以及 `outlier_factor`（默认 3.0，判定历史持续离群样本的倍数）。
+
 ## 3. 启动
 
 本地：
@@ -41,6 +46,8 @@ source .venv/bin/activate
 pip install -r requirements.txt
 uvicorn app.main:app --host 0.0.0.0 --port 8088
 ```
+
+`requirements.txt` 包含 `tzdata`：Windows 没有系统时区数据库，`zoneinfo.ZoneInfo` 依赖它提供时区数据。
 
 Docker：
 ```bash
@@ -60,8 +67,18 @@ curl 'http://localhost:8088/api/v1/capacity/history?limit=100'
 
 ## 5. 历史学习方式
 
-每次分析查询过去 6 周中与当前同一星期的 6 个窗口，每个窗口取当前时间前后 30 分钟、步长 5 分钟。每个窗口单独查询，避免一次查询超过 Prometheus 的单条时间序列点数上限。
-TTFT/TPOT 的暂定阈值 = 历史同期 P90 x 1.30。至少 10 个样本且覆盖至少 3 个不同日期才启用。
+每次分析查询过去 6 周中与当前同一星期的 6 个窗口，取样从上周开始，当前日期的样本不进历史基线。每个窗口取当前时间前后 30 分钟、步长 5 分钟。每个窗口单独查询，避免一次查询超过 Prometheus 的单条时间序列点数上限。
+
+样本先分类再进基线，被排除的类别（均由 `baseline` 段开关控制）：
+
+- 当前日期的样本（`exclude_current_day`）；
+- `schedule.holidays` 中节假日的样本（`exclude_holidays`）；
+- 异常时间点（`exclude_anomalous_periods`）：核心指标缺失或值非有限、服务重启迹象（running 与 queue 同时从非零掉到 0）；
+- 持续高压时段（`exclude_overloaded_periods`）：queue、GPU 利用率、KV 占用超过配置阈值，或 TTFT/TPOT 超过 `baseline.outlier_factor` 倍的同类样本中位数，且在同一日期内连续持续不少于 `decision.sustained_minutes` 分钟。判定使用两遍计算：中位数只取未判异常的样本，避免离群点抬高判样阈值、把过载时段留在基线里。
+
+基线按指标给出 count、distinct_days、p50、p90、p95、过滤数量（filtered_anomalous / filtered_high_pressure）、最早与最晚样本时间和 valid（样本数不少于 `baseline.min_samples` 且日期数不少于 `baseline.min_distinct_days`）。响应中的 `baseline_filter_summary` 给出样本总数、正常样本数、各过滤类别的数量与排除的时间范围。
+
+TTFT/TPOT 的暂定阈值 = 过滤后基线同期 P90 x 1.30。至少 10 个样本且覆盖至少 3 个不同日期才启用。
 这是历史表现基线，不是业务 SLO。若历史服务长期处于过载状态，学习阈值也会偏高。
 
 ## 6. 扩容语义

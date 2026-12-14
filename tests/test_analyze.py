@@ -90,6 +90,20 @@ def test_analyze_emergency_by_latency(config):
     assert result["status"] == "EMERGENCY"
 
 
+def test_analyze_emergency_by_zero_learned_threshold(config):
+    # 学习阈值为 0.0 时 EMERGENCY 判定必须用显式 None 判断：
+    # 2 x 0.0 = 0.0，当前 TTFT 1.0 超过它且队列达到紧急阈值 → EMERGENCY
+    current = make_current(queue=25, ttft=1.0, tpot=0.13, gpu_util=50.0, kv_usage=0.30,
+                           generation_throughput=1000.0, running=2)
+    result = analyze(current,
+                     build_histories({"ttft_p95": 0.0, "tpot_p95": 0.1,
+                                      "generation_throughput": 1000.0}),
+                     config, NOW)
+    assert result["status"] == "EMERGENCY"
+    assert result["baseline_valid"] is True
+    assert result["learned_provisional_targets"]["ttft_p95_seconds"] == 0.0
+
+
 def test_analyze_emergency_by_gpu(config):
     # 紧急队列 20 恰好达到阈值，且 GPU 利用率 96 ≥ critical 95 → EMERGENCY
     current = make_current(queue=20, ttft=1.3, tpot=0.13, gpu_util=96.0, kv_usage=0.30,
@@ -123,17 +137,18 @@ def test_analyze_result_keys(config):
     current = make_current(queue=0, ttft=1.3, tpot=0.13, gpu_util=45.0, kv_usage=0.40,
                            generation_throughput=1000.0, running=1)
     result = analyze(current, build_histories(BASE_HISTORIES), config, NOW)
-    # 子集断言：九个必备键逐个确认存在，允许后续任务新增返回键
+    # 子集断言：十个必备键逐个确认存在，允许后续任务新增返回键
     assert {
         "status",
         "pressure_score",
         "current_metrics",
         "baseline",
         "learned_provisional_targets",
-        "baseline_ready",
+        "baseline_valid",
         "component_scores",
         "reasons",
         "baseline_sample_days",
+        "baseline_filter_summary",
     } <= set(result)
 
 
@@ -159,6 +174,12 @@ def test_analyze_baseline_statistics(config):
     assert ttft_base["distinct_days"] == 4
     assert ttft_base["p50"] == pytest.approx(1.0)
     assert ttft_base["p90"] == pytest.approx(1.2)
+    assert ttft_base["p95"] == pytest.approx(1.2)
+    assert ttft_base["filtered_anomalous"] == 0
+    assert ttft_base["filtered_high_pressure"] == 0
+    assert ttft_base["earliest_sample"] == "2025-12-08T10:00:00+08:00"
+    assert ttft_base["latest_sample"] == "2025-12-29T10:10:00+08:00"
+    assert ttft_base["valid"] is True
     assert result["baseline_sample_days"]["ttft_p95"] == [
         "2025-12-08", "2025-12-15", "2025-12-22", "2025-12-29",
     ]
@@ -167,6 +188,28 @@ def test_analyze_baseline_statistics(config):
     assert throughput_base["distinct_days"] == 0
     assert throughput_base["p50"] is None
     assert throughput_base["p90"] is None
+    assert throughput_base["p95"] is None
+    assert throughput_base["filtered_anomalous"] == 0
+    assert throughput_base["filtered_high_pressure"] == 0
+    assert throughput_base["earliest_sample"] is None
+    assert throughput_base["latest_sample"] is None
+    assert throughput_base["valid"] is False
+
+    summary = result["baseline_filter_summary"]
+    assert summary["total_samples"] == 12
+    assert summary["normal_samples"] == 12
+    assert summary["filtered_counts"]["current_day"] == 0
+    assert summary["filtered_counts"]["holidays"] == 0
+    assert summary["filtered_counts"]["anomalous"] == 0
+    assert summary["filtered_counts"]["high_pressure"] == 0
+    assert summary["excluded_ranges"]["current_day"] == {
+        "earliest_sample": None, "latest_sample": None}
+    assert summary["excluded_ranges"]["holidays"] == {
+        "earliest_sample": None, "latest_sample": None}
+    assert summary["excluded_ranges"]["anomalous"] == {
+        "earliest_sample": None, "latest_sample": None}
+    assert summary["excluded_ranges"]["high_pressure"] == {
+        "earliest_sample": None, "latest_sample": None}
 
 
 def test_analyze_learned_targets(config):
@@ -174,7 +217,45 @@ def test_analyze_learned_targets(config):
     current = make_current(queue=0, ttft=1.3, tpot=0.13, gpu_util=45.0, kv_usage=0.40,
                            generation_throughput=1000.0, running=1)
     result = analyze(current, build_histories(BASE_HISTORIES), config, NOW)
-    assert result["baseline_ready"] is True
+    assert result["baseline_valid"] is True
     assert result["learned_provisional_targets"]["ttft_p95_seconds"] == pytest.approx(1.3)
     assert result["learned_provisional_targets"]["tpot_p95_seconds"] == pytest.approx(0.13)
     assert result["learned_provisional_targets"]["is_business_slo"] is False
+
+
+def test_analyze_learned_targets_zero_p90(config):
+    # P90 为 0.0 时学习阈值必须等于 0.0，不允许用真值判断把它退化成 None
+    current = make_current(queue=0, ttft=0.0, tpot=0.0, gpu_util=45.0, kv_usage=0.40,
+                           generation_throughput=1000.0, running=1)
+    result = analyze(current, build_histories(
+        {"ttft_p95": 0.0, "tpot_p95": 0.0, "generation_throughput": 1000.0}), config, NOW)
+    assert result["baseline_valid"] is True
+    assert result["learned_provisional_targets"]["ttft_p95_seconds"] == 0.0
+    assert result["learned_provisional_targets"]["tpot_p95_seconds"] == 0.0
+
+
+def test_analyze_learned_threshold_reasons_at_zero_threshold(config):
+    # 学习阈值为 0.0 时当前值超过阈值仍必须给出超阈值说明（真值判断缺陷的回归测试）
+    current = make_current(queue=0, ttft=0.5, tpot=0.05, gpu_util=45.0, kv_usage=0.40,
+                           generation_throughput=1000.0, running=1)
+    result = analyze(current, build_histories(
+        {"ttft_p95": 0.0, "tpot_p95": 0.0, "generation_throughput": 1000.0}), config, NOW)
+    assert "TTFT P95 超过历史同期学习阈值" in result["reasons"]
+    assert "TPOT P95 超过历史同期学习阈值" in result["reasons"]
+
+
+def test_analyze_baseline_invalid_reasons(config):
+    # 样本量与覆盖日期都不足时基线无效：不伪造学习阈值，learned_provisional_targets
+    # 继续输出且标记非业务 SLO，reasons 写清历史基线不足、改用配置阈值、置信度降级
+    current = make_current(queue=0, ttft=1.0, tpot=0.1, gpu_util=45.0, kv_usage=0.40,
+                           generation_throughput=1000.0, running=1)
+    result = analyze(current, build_histories(BASE_HISTORIES, days=2, per_day=2),
+                     config, NOW)
+    assert result["baseline_valid"] is False
+    assert result["baseline"]["ttft_p95"]["valid"] is False
+    assert result["baseline"]["tpot_p95"]["valid"] is False
+    assert result["learned_provisional_targets"]["ttft_p95_seconds"] is None
+    assert result["learned_provisional_targets"]["tpot_p95_seconds"] is None
+    assert result["learned_provisional_targets"]["is_business_slo"] is False
+    assert ("历史基线不足：暂不启用学习型 TTFT/TPOT 阈值，改用配置阈值判断，置信度降级"
+            in result["reasons"])

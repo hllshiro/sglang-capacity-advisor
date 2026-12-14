@@ -39,6 +39,14 @@ baseline:
   # If no business SLO is configured, learn a provisional threshold from
   # historical same-weekday/same-time P90 * multiplier. This is NOT an SLA.
   learned_slo_multiplier: 1.30
+  # Sample filtering switches for the historical baseline.
+  exclude_current_day: true
+  exclude_holidays: true
+  exclude_overloaded_periods: true
+  exclude_anomalous_periods: true
+  # A sample is high-pressure when its value exceeds this multiple of the
+  # first-pass median of non-anomalous samples.
+  outlier_factor: 3.0
 
 thresholds:
   queue:
@@ -54,8 +62,12 @@ thresholds:
     high: 0.85
     critical: 0.95
   # No fixed TTFT/TPOT SLO is assumed. They are learned from baseline.
-  sustained_minutes: 10
   emergency_queue: 20
+
+decision:
+  # Sustained-duration judgment window (minutes), shared by historical
+  # high-pressure period detection and future T3 decisions.
+  sustained_minutes: 10
 
 weights:
   queue: 0.25

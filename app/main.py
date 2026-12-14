@@ -8,7 +8,7 @@ from collections import deque
 import asyncio, yaml, logging
 
 from app.metrics import PrometheusClient, PrometheusError
-from app.analyzer import analyze, in_working_window
+from app.analyzer import analyze, in_working_window, weekly_slots
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("capacity-advisor")
@@ -41,21 +41,19 @@ def instant_metrics() -> dict:
 def history_metrics(now: datetime) -> dict:
     # Only the same-weekday window around the current time is used by the
     # analyzer. Query each weekly slot separately so a single query never
-    # exceeds the Prometheus limit on points per time series.
-    weeks = int(cfg["baseline"]["weeks"])
+    # exceeds the Prometheus limit on points per time series. Slots start
+    # from last week: the current date never enters the historical baseline.
     half_window = timedelta(minutes=int(cfg["baseline"]["match_window_minutes"]))
     step = cfg["baseline"]["query_step"]
-    now_ts = now.timestamp()
     result = {}
     for key, expr in cfg["metrics"].items():
         if key.startswith("gpu_"):
             continue
         query = selector_query(expr, cfg["prometheus"].get("sglang_selector", '{job="sglang"}'))
         points = []
-        for week_offset in range(weeks):
-            slot = now - timedelta(weeks=week_offset)
+        for slot in weekly_slots(now, int(cfg["baseline"]["weeks"])):
             start = (slot - half_window).timestamp()
-            end = min((slot + half_window).timestamp(), now_ts)
+            end = (slot + half_window).timestamp()
             points.extend(prom.range_points(prom.query_range(query, start, end, step)))
         result[key] = points
     # GPU history is deliberately excluded from learned baseline by default:
