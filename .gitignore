@@ -6,3 +6,7 @@ __pycache__/
 *.pyc
 dist/
 .scratch/
+data/*
+!data/.gitkeep
+logs/*
+!logs/.gitkeep

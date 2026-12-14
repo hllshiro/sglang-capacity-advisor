@@ -1,16 +1,17 @@
 import pytest
 
-import app.main as main
-from app.main import make_recommendation, selector_query
+import sglang_capacity_advisor.capacity.recommendation as recommendation
+from sglang_capacity_advisor.analysis.metrics import selector_query
+from sglang_capacity_advisor.capacity.recommendation import make_recommendation
 
 
 @pytest.fixture
 def recommendation_cfg():
-    # make_recommendation 通过模块级 cfg 读取部署与容量配置（app/main.py 里 cfg 变量）。
+    # make_recommendation 通过模块级 cfg 读取部署与容量配置（capacity/recommendation.py 里 cfg 变量）。
     # 这里把手工构造的配置字典作为被测函数的输入提供给它：取值参照 config/config.yaml
     # 的 deployment 与 capacity 段（1 个实例、TP=2、每副本 2 卡、扩缩单位与副本上限），
     # 被测函数本身不被替换、不使用 mock，用例结束后恢复原 cfg
-    original = main.cfg
+    original = recommendation.cfg
     test_cfg = {
         "deployment": {"instances": 1, "gpus": 2, "tensor_parallel_size": 2},
         "capacity": {
@@ -19,9 +20,9 @@ def recommendation_cfg():
             "max_recommended_additional_replicas": 3,
         },
     }
-    main.cfg = test_cfg
+    recommendation.cfg = test_cfg
     yield test_cfg
-    main.cfg = original
+    recommendation.cfg = original
 
 
 def test_selector_query_replaces_placeholder():

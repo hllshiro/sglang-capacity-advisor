@@ -1,6 +1,6 @@
 from pathlib import Path
 
-REQUIREMENTS_PATH = Path(__file__).resolve().parents[1] / "requirements.txt"
+REQUIREMENTS_PATH = Path(__file__).resolve().parents[2] / "requirements.txt"
 
 
 def test_requirements_declares_tzdata():

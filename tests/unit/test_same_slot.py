@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from app.analyzer import date_exclusion, same_slot_candidates
+from sglang_capacity_advisor.analysis.analyzer import date_exclusion, same_slot_candidates
 
 TZ = ZoneInfo("Asia/Shanghai")
 NOW = datetime(2026, 1, 5, 10, 0, tzinfo=TZ)  # 周一 10:00，作为"当前时刻"
@@ -76,7 +76,7 @@ def test_outside_working_window_excluded(config):
 
 
 def test_weeks_lookback_range(config):
-    # 回溯周数由调用方 history_metrics 的 baseline.weeks 与 weekly_slots 决定（app/main.py 里按
+    # 回溯周数由调用方 history_metrics 的 baseline.weeks 与 weekly_slots 决定（analysis/metrics.py 里按
     # week_offset 逐周查询）；same_slot_candidates 与 date_exclusion 的组合自身不设周数上限，
     # 8 周前的同槽样本同样被保留
     schedule = config["schedule"]

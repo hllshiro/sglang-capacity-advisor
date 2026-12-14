@@ -3,7 +3,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.analyzer import analyze
+from sglang_capacity_advisor.analysis.analyzer import analyze
 
 TZ = ZoneInfo("Asia/Shanghai")
 NOW = datetime(2026, 1, 5, 10, 0, tzinfo=TZ)  # 周一 10:00，落在工作日工作时间内

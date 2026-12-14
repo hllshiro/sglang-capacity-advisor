@@ -43,14 +43,36 @@ python -m sglang.launch_server \
 - `decision.state_history_limit`（默认 200）：状态变化记录保留的条数上限。
 - `baseline` 段新增四个排除开关 `exclude_current_day`、`exclude_holidays`、`exclude_overloaded_periods`、`exclude_anomalous_periods`（默认全部开启），以及 `outlier_factor`（默认 3.0，判定历史持续离群样本的倍数）。
 
-## 3. 启动
+## 3. 目录结构与启动
+
+代码包位于 src/sglang_capacity_advisor/ 下，按职责分层：
+
+```text
+src/sglang_capacity_advisor/
+  api/                 服务入口与 HTTP 接口（main.py）
+  analysis/            分析与指标查询（analyzer.py、metrics.py、prom_client.py）
+  capacity/            扩容建议（recommendation.py）
+  state_machine/       状态机（state_machine.py）
+  persistence/         数据库与持久化，预留给 T7（database.py）
+  prediction/          时间序列预测，预留给 T10（models.py）
+  utils/               配置加载与日志（config_loader.py、logging.py）
+tests/
+  unit/                单元测试
+  integration/         集成测试，预留给集成测试阶段
+  e2e/                 端到端测试，预留给端到端测试阶段
+config/                运行配置（config.yaml）
+docs/                  文档
+scripts/               脚本
+data/                  运行时数据
+logs/                  运行时日志
+```
 
 本地：
 ```bash
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-uvicorn app.main:app --host 0.0.0.0 --port 8088
+uvicorn --app-dir src sglang_capacity_advisor.api.main:app --host 0.0.0.0 --port 8088
 ```
 
 `requirements.txt` 包含 `tzdata`：Windows 没有系统时区数据库，`zoneinfo.ZoneInfo` 依赖它提供时区数据。
@@ -92,7 +114,7 @@ TTFT/TPOT 的暂定阈值 = 过滤后基线同期 P90 x 1.30。至少 10 个样�
 
 ## 6. 持续判定状态机
 
-单次分析的判定（`status`）是瞬时结论，直接放大成扩容建议会被瞬时抖动触发，扩容后又可能立刻再次触发。状态机（`app/state_machine.py`）把单次判定升级为带持续确认、冷却期与恢复确认的最终状态（`current_status`）。
+单次分析的判定（`status`）是瞬时结论，直接放大成扩容建议会被瞬时抖动触发，扩容后又可能立刻再次触发。状态机（`src/sglang_capacity_advisor/state_machine/state_machine.py`）把单次判定升级为带持续确认、冷却期与恢复确认的最终状态（`current_status`）。
 
 八种状态：NORMAL、WATCH、HIGH_PRESSURE、SCALE_OUT_RECOMMENDED、EMERGENCY、RECOVERY、INSUFFICIENT_METRICS、INSUFFICIENT_DATA。
 

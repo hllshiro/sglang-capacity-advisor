@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from app.analyzer import in_working_window
+from sglang_capacity_advisor.analysis.analyzer import in_working_window
 
 TZ = ZoneInfo("Asia/Shanghai")
 

@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from app.analyzer import weekly_slots
+from sglang_capacity_advisor.analysis.analyzer import weekly_slots
 
 TZ = ZoneInfo("Asia/Shanghai")
 NOW = datetime(2026, 1, 5, 10, 0, tzinfo=TZ)  # 周一 10:00

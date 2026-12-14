@@ -1,4 +1,4 @@
-from app.analyzer import metric_score, percentile, ratio_score
+from sglang_capacity_advisor.analysis.analyzer import metric_score, percentile, ratio_score
 
 
 def test_percentile_empty_list_returns_none():

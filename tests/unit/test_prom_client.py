@@ -1,4 +1,4 @@
-from app.metrics import PrometheusClient
+from sglang_capacity_advisor.analysis.prom_client import PrometheusClient
 
 
 def test_scalar_empty_result_returns_none():

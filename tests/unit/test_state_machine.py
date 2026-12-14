@@ -3,7 +3,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.state_machine import CapacityStateMachine
+from sglang_capacity_advisor.state_machine.state_machine import CapacityStateMachine
 
 TZ = ZoneInfo("Asia/Shanghai")
 
@@ -340,9 +340,9 @@ def test_unknown_status_rejected(machine):
 def isolated_main_machine():
     # 集成用例注入新建的 CapacityStateMachine，替换模块级 main.machine，
     # 用例结束后恢复原实例，避免全局累计状态影响重复执行
-    import app.main as main
+    import sglang_capacity_advisor.api.main as main
 
-    from app.state_machine import CapacityStateMachine
+    from sglang_capacity_advisor.state_machine.state_machine import CapacityStateMachine
 
     original = main.machine
     main.machine = CapacityStateMachine(main.cfg)
@@ -354,7 +354,7 @@ def test_decisions_endpoint_returns_records_and_cooldown(isolated_main_machine):
     # /api/v1/capacity/decisions 返回状态变化记录与 in_cooldown、cooldown_until
     from fastapi.testclient import TestClient
 
-    import app.main as main
+    import sglang_capacity_advisor.api.main as main
 
     client = TestClient(main.app)
     tz = ZoneInfo(main.cfg["schedule"]["timezone"])
