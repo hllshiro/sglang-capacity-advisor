@@ -36,10 +36,10 @@ python -m sglang.launch_server \
 
 - `decision.sustained_minutes`（默认 10 分钟）：持续判定的时间窗口，历史高压时段判定与状态机共用；`thresholds.sustained_minutes` 已迁移到这里。
 - `decision.high_pressure_confirmations`（默认 2）：状态机进入 HIGH_PRESSURE 需要的连续分析次数。
-- `decision.scale_out_confirmations`（默认 3）：状态机进入 SCALE_OUT_RECOMMENDED 需要的连续分析次数；`emergency_bypass` 关闭时也用它确认 EMERGENCY。
+- `decision.scale_out_confirmations`（默认 3）：状态机进入 SCALE_OUT_RECOMMENDED 需要的连续分析次数。
 - `decision.recovery_confirmations`（默认 3）：状态机确认恢复进入 RECOVERY 需要的连续正常分析次数。
 - `decision.cooldown_minutes`（默认 30）：从上一次 SCALE_OUT_RECOMMENDED 或 EMERGENCY 恢复后进入冷却期的时长。
-- `decision.emergency_bypass`（默认 true）：开启时 EMERGENCY 满足紧急条件立即触发，不受确认次数与冷却期限制；关闭时 EMERGENCY 需要连续 `scale_out_confirmations` 次分析达到紧急条件，且冷却期内不触发。
+- `decision.emergency_bypass`（默认 true）：控制 EMERGENCY 对冷却期的绕过。EMERGENCY 满足紧急条件立即触发，不受确认次数限制；开启时冷却期内照常触发，关闭时冷却期内被抑制并截断到 WATCH，冷却期外照常立即触发。
 - `decision.state_history_limit`（默认 200）：状态变化记录保留的条数上限。
 - `baseline` 段新增四个排除开关 `exclude_current_day`、`exclude_holidays`、`exclude_overloaded_periods`、`exclude_anomalous_periods`（默认全部开启），以及 `outlier_factor`（默认 3.0，判定历史持续离群样本的倍数）。
 
@@ -100,7 +100,7 @@ TTFT/TPOT 的暂定阈值 = 过滤后基线同期 P90 x 1.30。至少 10 个样�
 
 - WATCH：单次分析达到观察条件即记录，不做持续确认。
 - HIGH_PRESSURE / SCALE_OUT_RECOMMENDED：分别需要连续 `decision.high_pressure_confirmations` / `decision.scale_out_confirmations` 次分析达到对应条件；相邻两次分析的时间间隔超过 `decision.sustained_minutes` 就重新计数。压力事件确认恢复前状态只升不降。
-- EMERGENCY：`decision.emergency_bypass` 开启时满足紧急条件立即触发，不受确认次数与冷却期限制；关闭时需要连续 `decision.scale_out_confirmations` 次分析达到紧急条件，且冷却期内不触发。
+- EMERGENCY：满足紧急条件立即触发，不受确认次数限制。`decision.emergency_bypass` 控制对冷却期的绕过：开启时冷却期内照常触发；关闭时冷却期内被抑制，落到普通阶梯并按冷却期规则截断到 WATCH，冷却期外照常立即触发。
 - RECOVERY：连续 `decision.recovery_confirmations` 次分析正常后确认恢复并进入 RECOVERY，随后的正常分析回到 NORMAL。
 - 冷却期：从 SCALE_OUT_RECOMMENDED 或 EMERGENCY 恢复后 `decision.cooldown_minutes` 分钟内不重新触发 HIGH_PRESSURE 与 SCALE_OUT_RECOMMENDED，期间最高只到 WATCH；EMERGENCY 可绕过冷却期（受 `decision.emergency_bypass` 控制）。
 - 核心指标缺失或压力分数无法计算时立即报告 INSUFFICIENT_METRICS / INSUFFICIENT_DATA；未确认恢复的压力事件保留，遥测恢复后继续等待恢复确认。

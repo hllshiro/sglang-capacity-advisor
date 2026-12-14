@@ -52,12 +52,10 @@ class CapacityStateMachine:
         normal_streak = self._trailing_count(entries, lambda s: s == "NORMAL")
         high_streak = self._trailing_count(entries, lambda s: _reaches(s, "HIGH_PRESSURE"))
         scale_streak = self._trailing_count(entries, lambda s: _reaches(s, "SCALE_OUT_RECOMMENDED"))
-        emergency_streak = self._trailing_count(entries, lambda s: _reaches(s, "EMERGENCY"))
         in_cooldown = self._cooldown_until is not None and now < self._cooldown_until
 
         candidate, reasons, opens_cooldown = self._resolve(
-            status, normal_streak, high_streak, scale_streak,
-            emergency_streak, in_cooldown, now)
+            status, normal_streak, high_streak, scale_streak, in_cooldown, now)
 
         if candidate == "RECOVERY":
             self._open_episode_status = None
@@ -102,7 +100,7 @@ class CapacityStateMachine:
         }
 
     def _resolve(self, status, normal_streak, high_streak, scale_streak,
-                 emergency_streak, in_cooldown, now):
+                 in_cooldown, now):
         # 数据状态：立即报告，未确认恢复的压力事件保留在 _open_episode_status 中
         if status in DATA_STATUSES:
             reason = ("本次分析缺少核心指标"
@@ -110,13 +108,12 @@ class CapacityStateMachine:
                       else "本次分析无法计算压力分数")
             return status, [reason], False
 
-        # 紧急条件：emergency_bypass 开启时立即触发，绕过确认次数与冷却期
-        if status == "EMERGENCY":
-            if self.emergency_bypass:
-                return "EMERGENCY", ["紧急条件立即触发"], False
-            if (not in_cooldown
-                    and emergency_streak >= self.scale_out_confirmations):
-                return "EMERGENCY", [f"连续 {emergency_streak} 次分析达到紧急条件"], False
+        # 紧急条件满足即立即触发，不受确认次数限制；
+        # emergency_bypass 控制 EMERGENCY 对冷却期的绕过：
+        # 开启或不在冷却期时立即触发，关闭且在冷却期时被抑制，
+        # 落到下方普通阶梯并按冷却期规则截断到 WATCH
+        if status == "EMERGENCY" and (self.emergency_bypass or not in_cooldown):
+            return "EMERGENCY", ["紧急条件立即触发"], False
 
         if status == "NORMAL":
             if self._open_episode_status is not None:
@@ -139,6 +136,10 @@ class CapacityStateMachine:
             ladder = "HIGH_PRESSURE"
         episode = self._open_episode_status
         if episode is not None and STATUS_SEVERITY[episode] >= STATUS_SEVERITY[ladder]:
+            if in_cooldown and _reaches(status, "HIGH_PRESSURE"):
+                return episode, ["冷却期内不升级告警状态"], False
+            if _reaches(status, "HIGH_PRESSURE"):
+                return episode, ["压力仍在高位，压力事件尚未确认恢复"], False
             return episode, ["指标恢复，压力事件尚未确认恢复"], False
         if ladder == "WATCH":
             return "WATCH", ["单次分析达到观察条件"], False

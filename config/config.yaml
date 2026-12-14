@@ -70,16 +70,20 @@ decision:
   # two consecutive confirming analyses farther apart than this are treated
   # as discontinuous and confirmation counting restarts.
   sustained_minutes: 10
-  # Consecutive analyses required before the state machine enters a state.
+  # Consecutive analyses required before the state machine enters
+  # HIGH_PRESSURE, SCALE_OUT_RECOMMENDED or RECOVERY. EMERGENCY needs none.
   high_pressure_confirmations: 2
   scale_out_confirmations: 3
   recovery_confirmations: 3
   # Quiet window after recovering from SCALE_OUT_RECOMMENDED or EMERGENCY.
   # No new HIGH_PRESSURE / SCALE_OUT_RECOMMENDED trigger while it lasts.
   cooldown_minutes: 30
-  # When true, EMERGENCY fires immediately and ignores confirmation counts
-  # and the cooldown. When false it needs scale_out_confirmations
-  # consecutive emergency analyses and is suppressed during cooldown.
+  # EMERGENCY fires immediately once an analysis meets the emergency
+  # condition, with no confirmation counting. emergency_bypass controls the
+  # cooldown bypass: when true, EMERGENCY also fires during cooldown; when
+  # false, EMERGENCY is suppressed during cooldown and falls back to the
+  # normal ladder capped at WATCH, while still firing immediately outside
+  # cooldown.
   emergency_bypass: true
   # Maximum number of retained state-change records.
   state_history_limit: 200

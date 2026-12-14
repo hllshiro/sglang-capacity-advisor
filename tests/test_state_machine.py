@@ -136,14 +136,16 @@ def test_emergency_escalates_from_any_alert_state(machine):
     assert scenario.tick("EMERGENCY")["current_status"] == "EMERGENCY"
 
 
-def test_emergency_requires_confirmations_when_bypass_disabled():
-    # emergency_bypass 关闭时 EMERGENCY 受确认次数约束，需要连续 3 次紧急分析
-    scenario = Scenario(build_machine(emergency_bypass=False))
-    assert scenario.tick("EMERGENCY")["current_status"] == "WATCH"
-    assert scenario.tick("EMERGENCY")["current_status"] == "HIGH_PRESSURE"
+def test_emergency_triggers_immediately_outside_cooldown_when_bypass_disabled():
+    # emergency_bypass 关闭且不在冷却期时，紧急条件仍立即触发；
+    # scale_out_confirmations 提高到 5 也不影响 EMERGENCY 的触发灵敏度
+    scenario = Scenario(build_machine(emergency_bypass=False, scale_out_confirmations=5))
     result = scenario.tick("EMERGENCY")
     assert result["current_status"] == "EMERGENCY"
-    assert scenario.machine.state_history[-1]["reasons"] == ["连续 3 次分析达到紧急条件"]
+    assert result["in_cooldown"] is False
+    assert result["cooldown_until"] is None
+    assert scenario.machine.state_history[-1]["previous_status"] == "NORMAL"
+    assert scenario.machine.state_history[-1]["reasons"] == ["紧急条件立即触发"]
 
 
 def test_cooldown_suppresses_high_pressure_and_scale_out(machine):
@@ -165,6 +167,33 @@ def test_cooldown_suppresses_high_pressure_and_scale_out(machine):
     sequence = [scenario.tick("SCALE_OUT_RECOMMENDED")["current_status"] for _ in range(3)]
     assert sequence == ["WATCH", "WATCH", "WATCH"]
     assert scenario.machine.state_history[-1]["current_status"] == "WATCH"
+
+
+def test_hold_reason_reports_cooldown_suppression(machine):
+    # 冷却期内本次分析达到高压条件、状态被截断时，事件保持分支返回冷却截断原因
+    scenario = Scenario(machine)
+    for _ in range(3):
+        scenario.tick("SCALE_OUT_RECOMMENDED")
+    for _ in range(2):
+        scenario.tick("NORMAL")
+    assert scenario.tick("NORMAL")["current_status"] == "RECOVERY"
+    assert scenario.tick("HIGH_PRESSURE")["current_status"] == "WATCH"
+    scenario.tick("INSUFFICIENT_METRICS")
+    result = scenario.tick("HIGH_PRESSURE")
+    assert result["current_status"] == "WATCH"
+    assert result["in_cooldown"] is True
+    assert scenario.machine.state_history[-1]["reasons"] == ["冷却期内不升级告警状态"]
+
+
+def test_hold_reason_reports_still_high_pressure(machine):
+    # 确认计数断档后本次又达到扩容条件、状态保持事件峰值时，原因写压力仍在高位
+    scenario = Scenario(machine)
+    for _ in range(3):
+        scenario.tick("SCALE_OUT_RECOMMENDED")
+    scenario.tick("INSUFFICIENT_METRICS")
+    result = scenario.tick("SCALE_OUT_RECOMMENDED")
+    assert result["current_status"] == "SCALE_OUT_RECOMMENDED"
+    assert scenario.machine.state_history[-1]["reasons"] == ["压力仍在高位，压力事件尚未确认恢复"]
 
 
 def test_emergency_bypasses_cooldown(machine):
@@ -307,7 +336,21 @@ def test_unknown_status_rejected(machine):
         )
 
 
-def test_decisions_endpoint_returns_records_and_cooldown():
+@pytest.fixture
+def isolated_main_machine():
+    # 集成用例注入新建的 CapacityStateMachine，替换模块级 main.machine，
+    # 用例结束后恢复原实例，避免全局累计状态影响重复执行
+    import app.main as main
+
+    from app.state_machine import CapacityStateMachine
+
+    original = main.machine
+    main.machine = CapacityStateMachine(main.cfg)
+    yield main.machine
+    main.machine = original
+
+
+def test_decisions_endpoint_returns_records_and_cooldown(isolated_main_machine):
     # /api/v1/capacity/decisions 返回状态变化记录与 in_cooldown、cooldown_until
     from fastapi.testclient import TestClient
 
@@ -320,7 +363,7 @@ def test_decisions_endpoint_returns_records_and_cooldown():
     driven = []
 
     def drive(status, at):
-        outcome = main.machine.update(
+        outcome = isolated_main_machine.update(
             {"status": status, "pressure_score": 65.0}, list(driven), at)
         driven.append({"timestamp": at.isoformat(), "status": status})
         return outcome

@@ -65,7 +65,7 @@ def history_metrics(now: datetime) -> dict:
 def make_recommendation(result: dict, metrics: dict) -> dict:
     deployment = cfg["deployment"]
     capacity_cfg = cfg["capacity"]
-    # recommended_action 以状态机输出的最终状态为准，而非单次分析的原始判定
+    # recommended_action 取状态机输出的最终状态 current_status
     status = result["current_status"]
     action = "OBSERVE"
     recommended_replicas = None
