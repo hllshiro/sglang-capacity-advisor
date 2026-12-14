@@ -1,0 +1,9 @@
+# 测试与开发依赖，运行时依赖见 requirements.txt
+pytest==9.2.0
+
+# 以下依赖在现有运行环境中使用，测试环境必须可以 import
+httpx==0.29.0
+orjson==3.13.0
+
+# Windows 系统没有时区数据库，app 与测试里的 zoneinfo 需要 tzdata 包提供时区数据
+tzdata==2026.2
