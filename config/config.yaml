@@ -66,8 +66,23 @@ thresholds:
 
 decision:
   # Sustained-duration judgment window (minutes), shared by historical
-  # high-pressure period detection and future T3 decisions.
+  # high-pressure period detection and the state machine's continuity rule:
+  # two consecutive confirming analyses farther apart than this are treated
+  # as discontinuous and confirmation counting restarts.
   sustained_minutes: 10
+  # Consecutive analyses required before the state machine enters a state.
+  high_pressure_confirmations: 2
+  scale_out_confirmations: 3
+  recovery_confirmations: 3
+  # Quiet window after recovering from SCALE_OUT_RECOMMENDED or EMERGENCY.
+  # No new HIGH_PRESSURE / SCALE_OUT_RECOMMENDED trigger while it lasts.
+  cooldown_minutes: 30
+  # When true, EMERGENCY fires immediately and ignores confirmation counts
+  # and the cooldown. When false it needs scale_out_confirmations
+  # consecutive emergency analyses and is suppressed during cooldown.
+  emergency_bypass: true
+  # Maximum number of retained state-change records.
+  state_history_limit: 200
 
 weights:
   queue: 0.25

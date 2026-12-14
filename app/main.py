@@ -9,6 +9,7 @@ import asyncio, yaml, logging
 
 from app.metrics import PrometheusClient, PrometheusError
 from app.analyzer import analyze, in_working_window, weekly_slots
+from app.state_machine import CapacityStateMachine
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("capacity-advisor")
@@ -16,6 +17,7 @@ CONFIG_PATH = Path("config/config.yaml")
 cfg = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
 prom = PrometheusClient(cfg["prometheus"]["url"], cfg["prometheus"]["timeout_seconds"])
 history = deque(maxlen=int(cfg["server"]["history_retention"]))
+machine = CapacityStateMachine(cfg)
 last_result = None
 
 def selector_query(expr: str, selector: str) -> str:
@@ -63,7 +65,8 @@ def history_metrics(now: datetime) -> dict:
 def make_recommendation(result: dict, metrics: dict) -> dict:
     deployment = cfg["deployment"]
     capacity_cfg = cfg["capacity"]
-    status = result["status"]
+    # recommended_action 以状态机输出的最终状态为准，而非单次分析的原始判定
+    status = result["current_status"]
     action = "OBSERVE"
     recommended_replicas = None
     required_gpus = None
@@ -121,6 +124,11 @@ def run_analysis(force: bool = False) -> dict:
     histories = history_metrics(now)
     result = analyze(current, histories, cfg, now)
     result["timestamp"] = now.isoformat()
+    # 状态机在原有键之上叠加最终状态、冷却截止时间与冷却标志
+    decision = machine.update(result, list(history), now)
+    result["current_status"] = decision["current_status"]
+    result["cooldown_until"] = decision["cooldown_until"]
+    result["in_cooldown"] = decision["in_cooldown"]
     result["deployment"] = cfg["deployment"]
     result["recommendation"] = make_recommendation(result, current)
     last_result = result
@@ -167,6 +175,12 @@ def advice(force: bool = False):
 @app.get("/api/v1/capacity/history")
 def get_history(limit: int = 100):
     return list(history)[-max(1, min(limit, 500)):]
+
+@app.get("/api/v1/capacity/decisions")
+def get_decisions():
+    # 状态变化记录与冷却期快照
+    tz = ZoneInfo(cfg["schedule"]["timezone"])
+    return machine.snapshot(datetime.now(tz))
 
 @app.get("/api/v1/config")
 def get_config():
