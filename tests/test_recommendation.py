@@ -39,7 +39,7 @@ def test_selector_query_expr_without_placeholder_unchanged():
 
 def test_selector_query_empty_selector_removes_placeholder():
     # selector 为空字符串时实现会删除 {job="sglang"} 占位（等于取消 job 过滤）；
-    # 此处记录实际行为，与需求措辞的差异见报告疑虑
+    # 此处记录实际行为，与需求措辞的差异见报告疑虑第 8 条
     expr = 'max(sglang:num_queue_reqs{job="sglang"})'
     assert selector_query(expr, "") == 'max(sglang:num_queue_reqs)'
 

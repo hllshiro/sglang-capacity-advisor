@@ -123,7 +123,8 @@ def test_analyze_result_keys(config):
     current = make_current(queue=0, ttft=1.3, tpot=0.13, gpu_util=45.0, kv_usage=0.40,
                            generation_throughput=1000.0, running=1)
     result = analyze(current, build_histories(BASE_HISTORIES), config, NOW)
-    assert set(result) == {
+    # 子集断言：九个必备键逐个确认存在，允许后续任务新增返回键
+    assert {
         "status",
         "pressure_score",
         "current_metrics",
@@ -133,7 +134,7 @@ def test_analyze_result_keys(config):
         "component_scores",
         "reasons",
         "baseline_sample_days",
-    }
+    } <= set(result)
 
 
 def test_analyze_baseline_statistics(config):
@@ -161,9 +162,11 @@ def test_analyze_baseline_statistics(config):
     assert result["baseline_sample_days"]["ttft_p95"] == [
         "2025-12-08", "2025-12-15", "2025-12-22", "2025-12-29",
     ]
-    assert result["baseline"]["generation_throughput"] == {
-        "count": 0, "distinct_days": 0, "p50": None, "p90": None,
-    }
+    throughput_base = result["baseline"]["generation_throughput"]
+    assert throughput_base["count"] == 0
+    assert throughput_base["distinct_days"] == 0
+    assert throughput_base["p50"] is None
+    assert throughput_base["p90"] is None
 
 
 def test_analyze_learned_targets(config):
