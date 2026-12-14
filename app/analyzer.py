@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 from statistics import median
 from typing import Any
 import math
+import re
 
 # 参与异常样本判定的核心指标
 CORE_METRICS = ("queue", "ttft_p95", "tpot_p95", "gpu_util_max", "kv_usage")
@@ -25,6 +26,23 @@ def percentile(values: list[float], p: float) -> float | None:
 
 def sample_iso(ts: float, tz: ZoneInfo) -> str:
     return datetime.fromtimestamp(ts, tz).isoformat()
+
+DURATION_TOKEN = re.compile(r"(\d+(?:\.\d+)?)(ms|s|m|h|d|w|y)")
+DURATION_UNIT_SECONDS = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0,
+                         "d": 86400.0, "w": 604800.0, "y": 31536000.0}
+
+def duration_seconds(text: str) -> float:
+    # Prometheus 风格时长（如 "5m"、"1h30m"）换算成秒，格式非法直接抛出
+    total = 0.0
+    pos = 0
+    for match in DURATION_TOKEN.finditer(text):
+        if match.start() != pos:
+            raise ValueError(f"无法解析的时长格式：{text}")
+        total += float(match.group(1)) * DURATION_UNIT_SECONDS[match.group(2)]
+        pos = match.end()
+    if pos == 0 or pos != len(text):
+        raise ValueError(f"无法解析的时长格式：{text}")
+    return total
 
 def in_working_hours(dt: datetime, schedule: dict) -> bool:
     if dt.weekday() not in schedule["working_days"]:
@@ -71,20 +89,9 @@ def date_exclusion(dt: datetime, now: datetime, schedule: dict,
         return "holidays"
     return None
 
-def collect_same_slot(points: list[tuple[float, float]], now: datetime,
-                      schedule: dict, baseline_cfg: dict) -> tuple[list[float], set[str]]:
-    vals, days = [], set()
-    for ts, value in same_slot_candidates(points, now, schedule, baseline_cfg):
-        dt = datetime.fromtimestamp(ts, now.tzinfo)
-        if date_exclusion(dt, now, schedule, baseline_cfg) is not None:
-            continue
-        vals.append(value)
-        days.add(dt.date().isoformat())
-    return vals, days
-
 def classify_history(candidates: dict[str, list[tuple[float, float]]],
                      now: datetime, schedule: dict, cfg: dict) -> dict[str, Any]:
-    # 两遍计算：第一遍用未判 anomalous 的样本算各指标中位数；
+    # 两遍计算：第一遍用未判 anomalous 且未被日期类排除的样本算各指标中位数；
     # 第二遍用配置阈值与 outlier_factor 倍的第一遍中位数划分 high_pressure 与 normal，
     # 并按开关把日期类、anomalous、high_pressure 样本归入过滤类别
     tz = ZoneInfo(schedule["timezone"])
@@ -139,7 +146,8 @@ def classify_history(candidates: dict[str, list[tuple[float, float]]],
                         and cur_running == 0 and cur_queue == 0):
                     anomalous.add(cur)
 
-    # 第一遍中位数：只用未判 anomalous 的样本
+    # 第一遍中位数：只用未判 anomalous 且未被日期类排除的样本，
+    # 日期类排除样本同样不参与第一遍中位数，理由见 README 历史学习方式一节
     first_pass_medians: dict[str, float | None] = {}
     for key in candidates:
         values = []
@@ -174,21 +182,30 @@ def classify_history(candidates: dict[str, list[tuple[float, float]]],
             return True
         return False
 
-    # 第二遍：连续满足高压谓词的样本游程，跨度不少于 decision.sustained_minutes 判 high_pressure
+    # 第二遍：连续满足高压谓词的样本游程，跨度不少于 decision.sustained_minutes 判 high_pressure；
+    # 游程内相邻样本时间间隔大于 2 倍 query_step 视为无样本缺口，断开游程重新计数，
+    # 阈值从 baseline.query_step 推导
+    gap_limit_seconds = 2 * duration_seconds(base_cfg["query_step"])
     high_pressure: set[float] = set()
+
+    def flush_run(run: list[float]) -> None:
+        if run and run[-1] - run[0] >= sustained_seconds:
+            high_pressure.update(run)
+
     for day_ts in by_date.values():
         run: list[float] = []
         for ts in day_ts:
             if ts in anomalous:
                 continue
             if is_high_pressure(ts):
+                if run and ts - run[-1] > gap_limit_seconds:
+                    flush_run(run)
+                    run = []
                 run.append(ts)
             else:
-                if run and run[-1] - run[0] >= sustained_seconds:
-                    high_pressure.update(run)
+                flush_run(run)
                 run = []
-        if run and run[-1] - run[0] >= sustained_seconds:
-            high_pressure.update(run)
+        flush_run(run)
 
     for ts in judged_ts:
         if ts in anomalous:

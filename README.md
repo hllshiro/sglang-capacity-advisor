@@ -74,7 +74,7 @@ curl 'http://localhost:8088/api/v1/capacity/history?limit=100'
 - 当前日期的样本（`exclude_current_day`）；
 - `schedule.holidays` 中节假日的样本（`exclude_holidays`）；
 - 异常时间点（`exclude_anomalous_periods`）：核心指标缺失或值非有限、服务重启迹象（running 与 queue 同时从非零掉到 0）；
-- 持续高压时段（`exclude_overloaded_periods`）：queue、GPU 利用率、KV 占用超过配置阈值，或 TTFT/TPOT 超过 `baseline.outlier_factor` 倍的同类样本中位数，且在同一日期内连续持续不少于 `decision.sustained_minutes` 分钟。判定使用两遍计算：中位数只取未判异常的样本，避免离群点抬高判样阈值、把过载时段留在基线里。
+- 持续高压时段（`exclude_overloaded_periods`）：queue、GPU 利用率、KV 占用超过配置阈值，或 TTFT/TPOT 超过 `baseline.outlier_factor` 倍的同类样本中位数，且在同一日期内连续持续不少于 `decision.sustained_minutes` 分钟。持续判定按样本游程计算：游程内相邻样本时间间隔大于 2 倍 `baseline.query_step` 视为无样本缺口，断开游程重新计数。判定使用两遍计算：第一遍中位数只取未判异常的样本，日期类排除样本（当前日期、节假日）同样不参与第一遍中位数——第一遍中位数属于基线计算过程，与"当前日期的任何样本都不进基线"一致，避免离群点抬高判样阈值、把过载时段留在基线里。
 
 基线按指标给出 count、distinct_days、p50、p90、p95、过滤数量（filtered_anomalous / filtered_high_pressure）、最早与最晚样本时间和 valid（样本数不少于 `baseline.min_samples` 且日期数不少于 `baseline.min_distinct_days`）。响应中的 `baseline_filter_summary` 给出样本总数、正常样本数、各过滤类别的数量与排除的时间范围。
 

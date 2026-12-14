@@ -202,14 +202,14 @@ def test_analyze_baseline_statistics(config):
     assert summary["filtered_counts"]["holidays"] == 0
     assert summary["filtered_counts"]["anomalous"] == 0
     assert summary["filtered_counts"]["high_pressure"] == 0
-    assert summary["excluded_ranges"]["current_day"] == {
-        "earliest_sample": None, "latest_sample": None}
-    assert summary["excluded_ranges"]["holidays"] == {
-        "earliest_sample": None, "latest_sample": None}
-    assert summary["excluded_ranges"]["anomalous"] == {
-        "earliest_sample": None, "latest_sample": None}
-    assert summary["excluded_ranges"]["high_pressure"] == {
-        "earliest_sample": None, "latest_sample": None}
+    assert summary["excluded_ranges"]["current_day"]["earliest_sample"] is None
+    assert summary["excluded_ranges"]["current_day"]["latest_sample"] is None
+    assert summary["excluded_ranges"]["holidays"]["earliest_sample"] is None
+    assert summary["excluded_ranges"]["holidays"]["latest_sample"] is None
+    assert summary["excluded_ranges"]["anomalous"]["earliest_sample"] is None
+    assert summary["excluded_ranges"]["anomalous"]["latest_sample"] is None
+    assert summary["excluded_ranges"]["high_pressure"]["earliest_sample"] is None
+    assert summary["excluded_ranges"]["high_pressure"]["latest_sample"] is None
 
 
 def test_analyze_learned_targets(config):

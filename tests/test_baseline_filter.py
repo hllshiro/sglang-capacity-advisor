@@ -23,6 +23,19 @@ def day_points(weeks_ago: int, metric_values: dict[str, list[float]],
     return out
 
 
+def spaced_day_points(weeks_ago: int, minutes: list[int],
+                      metric_values: dict[str, list[float]]
+                      ) -> dict[str, list[tuple[float, float]]]:
+    # 一个历史日按指定分钟偏移放置的逐指标样本序列，偏移可以不连续，用于构造无样本缺口
+    base = NOW - timedelta(weeks=weeks_ago)
+    out = {key: [] for key in metric_values}
+    for index, minute in enumerate(minutes):
+        dt = base + timedelta(minutes=minute)
+        for key, values in metric_values.items():
+            out[key].append((dt.timestamp(), values[index]))
+    return out
+
+
 def make_current(queue=0.0, ttft=1.0, tpot=0.1, gpu_util=45.0, kv_usage=0.40):
     # 五个核心指标全部显式给出，避免误触 INSUFFICIENT_METRICS 分支
     return {
@@ -64,10 +77,10 @@ def test_missing_core_metric_marks_anomalous(config):
     assert result["baseline"]["tpot_p95"]["filtered_anomalous"] == 1
     summary = result["baseline_filter_summary"]
     assert summary["filtered_counts"]["anomalous"] == 1
-    assert summary["excluded_ranges"]["anomalous"] == {
-        "earliest_sample": "2025-12-29T10:05:00+08:00",
-        "latest_sample": "2025-12-29T10:05:00+08:00",
-    }
+    assert (summary["excluded_ranges"]["anomalous"]["earliest_sample"]
+            == "2025-12-29T10:05:00+08:00")
+    assert (summary["excluded_ranges"]["anomalous"]["latest_sample"]
+            == "2025-12-29T10:05:00+08:00")
 
 
 def test_non_finite_value_marks_anomalous(config):
@@ -94,10 +107,10 @@ def test_restart_drop_marks_anomalous(config):
     assert result["baseline"]["ttft_p95"]["count"] == 2
     summary = result["baseline_filter_summary"]
     assert summary["filtered_counts"]["anomalous"] == 1
-    assert summary["excluded_ranges"]["anomalous"] == {
-        "earliest_sample": "2025-12-29T10:10:00+08:00",
-        "latest_sample": "2025-12-29T10:10:00+08:00",
-    }
+    assert (summary["excluded_ranges"]["anomalous"]["earliest_sample"]
+            == "2025-12-29T10:10:00+08:00")
+    assert (summary["excluded_ranges"]["anomalous"]["latest_sample"]
+            == "2025-12-29T10:10:00+08:00")
 
 
 def test_single_metric_drop_is_not_restart(config):
@@ -122,10 +135,10 @@ def test_sustained_high_pressure_excluded(config):
     assert result["baseline"]["ttft_p95"]["filtered_high_pressure"] == 3
     summary = result["baseline_filter_summary"]
     assert summary["filtered_counts"]["high_pressure"] == 3
-    assert summary["excluded_ranges"]["high_pressure"] == {
-        "earliest_sample": "2025-12-29T10:00:00+08:00",
-        "latest_sample": "2025-12-29T10:10:00+08:00",
-    }
+    assert (summary["excluded_ranges"]["high_pressure"]["earliest_sample"]
+            == "2025-12-29T10:00:00+08:00")
+    assert (summary["excluded_ranges"]["high_pressure"]["latest_sample"]
+            == "2025-12-29T10:10:00+08:00")
 
 
 def test_short_high_pressure_spike_stays_in_baseline(config):
@@ -137,6 +150,61 @@ def test_short_high_pressure_spike_stays_in_baseline(config):
     assert result["baseline"]["queue"]["count"] == 3
     assert result["baseline"]["queue"]["filtered_high_pressure"] == 0
     assert result["baseline_filter_summary"]["filtered_counts"]["high_pressure"] == 0
+
+
+def test_gap_of_two_query_steps_from_anomalous_keeps_run(config):
+    # 单个 anomalous 时间点被跳过造成的 2 倍 query_step 间隔（10 分钟）不打断游程：
+    # 10:05 判 anomalous 后，10:00 与 10:10 的间隔恰为 600 秒，游程连续到 10:25，
+    # 5 个时间点跨度 25 分钟判 high_pressure
+    histories = day_points(1, {"queue": [3.0, 3.0, 3.0, 3.0, 3.0, 3.0],
+                               "ttft_p95": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+                               "tpot_p95": [0.1, 0.1, 0.1, 0.1, 0.1, 0.1]})
+    del histories["ttft_p95"][1]  # 10:05 时间点缺失 ttft_p95，判 anomalous
+    result = analyze(make_current(), histories, config, NOW)
+    assert result["baseline"]["queue"]["filtered_high_pressure"] == 5
+    assert result["baseline"]["queue"]["filtered_anomalous"] == 1
+    summary = result["baseline_filter_summary"]
+    assert summary["filtered_counts"]["high_pressure"] == 5
+    assert (summary["excluded_ranges"]["high_pressure"]["earliest_sample"]
+            == "2025-12-29T10:00:00+08:00")
+    assert (summary["excluded_ranges"]["high_pressure"]["latest_sample"]
+            == "2025-12-29T10:25:00+08:00")
+
+
+def test_gap_beyond_two_query_steps_breaks_run(config):
+    # 无样本缺口超过 2 倍 query_step 就断开游程：10:10 到 10:25 间隔 15 分钟，
+    # 10:25 的孤立高压样本只构成 5 分钟游程，判 normal 保留在基线；
+    # 断开后的 10:00-10:10 三个时间点自身跨度 10 分钟，判 high_pressure
+    histories = spaced_day_points(
+        1, [0, 5, 10, 25, 30],
+        {"queue": [3.0, 3.0, 3.0, 3.0, 1.0],
+         "ttft_p95": [1.0, 1.0, 1.0, 1.0, 1.0],
+         "tpot_p95": [0.1, 0.1, 0.1, 0.1, 0.1]})
+    result = analyze(make_current(), histories, config, NOW)
+    assert result["baseline"]["queue"]["count"] == 2
+    assert result["baseline"]["queue"]["filtered_high_pressure"] == 3
+    summary = result["baseline_filter_summary"]
+    assert summary["filtered_counts"]["high_pressure"] == 3
+    assert (summary["excluded_ranges"]["high_pressure"]["earliest_sample"]
+            == "2025-12-29T10:00:00+08:00")
+    assert (summary["excluded_ranges"]["high_pressure"]["latest_sample"]
+            == "2025-12-29T10:10:00+08:00")
+
+
+def test_run_gap_limit_derived_from_query_step(config):
+    # 游程断开阈值取 2 倍 baseline.query_step：query_step 放宽到 10 分钟后，
+    # 同一份数据里 10:10 到 10:25 的 15 分钟缺口不再断开游程，10:25 并入前段，
+    # 10:00-10:25 四个时间点整段判 high_pressure
+    config["baseline"]["query_step"] = "10m"
+    histories = spaced_day_points(
+        1, [0, 5, 10, 25, 30],
+        {"queue": [3.0, 3.0, 3.0, 3.0, 1.0],
+         "ttft_p95": [1.0, 1.0, 1.0, 1.0, 1.0],
+         "tpot_p95": [0.1, 0.1, 0.1, 0.1, 0.1]})
+    result = analyze(make_current(), histories, config, NOW)
+    assert result["baseline"]["queue"]["filtered_high_pressure"] == 4
+    assert result["baseline"]["queue"]["count"] == 1
+    assert result["baseline_filter_summary"]["filtered_counts"]["high_pressure"] == 4
 
 
 def test_sustained_latency_outlier_excluded(config):
@@ -184,10 +252,10 @@ def test_holiday_samples_excluded(config):
     assert result["baseline"]["ttft_p95"]["count"] == 3
     summary = result["baseline_filter_summary"]
     assert summary["filtered_counts"]["holidays"] == 3
-    assert summary["excluded_ranges"]["holidays"] == {
-        "earliest_sample": "2025-12-22T10:00:00+08:00",
-        "latest_sample": "2025-12-22T10:10:00+08:00",
-    }
+    assert (summary["excluded_ranges"]["holidays"]["earliest_sample"]
+            == "2025-12-22T10:00:00+08:00")
+    assert (summary["excluded_ranges"]["holidays"]["latest_sample"]
+            == "2025-12-22T10:10:00+08:00")
 
 
 def test_holiday_samples_kept_when_switch_off(config):
@@ -211,10 +279,10 @@ def test_current_day_samples_excluded(config):
     assert result["baseline"]["ttft_p95"]["count"] == 3
     summary = result["baseline_filter_summary"]
     assert summary["filtered_counts"]["current_day"] == 3
-    assert summary["excluded_ranges"]["current_day"] == {
-        "earliest_sample": "2026-01-05T10:00:00+08:00",
-        "latest_sample": "2026-01-05T10:10:00+08:00",
-    }
+    assert (summary["excluded_ranges"]["current_day"]["earliest_sample"]
+            == "2026-01-05T10:00:00+08:00")
+    assert (summary["excluded_ranges"]["current_day"]["latest_sample"]
+            == "2026-01-05T10:10:00+08:00")
 
 
 def test_current_day_samples_kept_when_switch_off(config):
